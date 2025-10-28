@@ -4,10 +4,20 @@ on:
   schedule:
     - cron: '0 5 * * *'
   workflow_dispatch:
+    inputs:
+      allowed_chat_ids:
+        description: 'Override ALLOWED_CHAT_IDS (optional)'
+        required: false
+        default: ''
+
+concurrency:
+  group: ingest-telegram
+  cancel-in-progress: false
 
 jobs:
   ingest:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +29,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: Debug Python env
         run: |
@@ -30,12 +41,12 @@ jobs:
         run: |
           python -m pip install -U pip
           python -m pip install -r requirements.txt
-          # дымовой тест: сразу упадём, если чего-то не поставилось
-          python - << 'PY'
+          python - <<'PY'
 import importlib.util as u
-mods = ["requests","telethon","psycopg","dotenv"]
+mods = ["requests", "telethon", "psycopg", "dotenv"]
 missing = [m for m in mods if u.find_spec(m) is None]
-assert not missing, f"Missing deps: {missing}"
+if missing:
+    raise SystemExit(f"Missing deps: {missing}")
 print("Imports OK")
 PY
 
@@ -43,6 +54,6 @@ PY
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
-          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+          ALLOWED_CHAT_IDS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.allowed_chat_ids != '' ? github.event.inputs.allowed_chat_ids : secrets.ALLOWED_CHAT_IDS }}
         run: |
           python -m app.ingest_bot_poll
